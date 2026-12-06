@@ -1,0 +1,43 @@
+{
+  "_comment": "Apartment geometry in metres, origin at top-left of the sketch. Scaled assuming ~14 m overall width; adjust 'scale_note' below if you know the real dimensions.",
+  "scale_note": "Overall extent 14.0 x 7.45 m. If your place is a different size, scale every coordinate by the same factor - relative geometry is what matters.",
+  "extent": { "w": 14.0, "h": 7.45 },
+  "ceiling": 2.6,
+
+  "rooms": [
+    { "name": "Master bedroom",  "poly": [[0.00,0.00],[2.75,0.00],[2.75,5.61],[0.00,5.61]] },
+    { "name": "Bedroom 1",       "poly": [[2.75,0.25],[4.95,0.25],[4.95,4.35],[2.75,4.35]] },
+    { "name": "Bedroom 2",       "poly": [[4.95,0.32],[6.94,0.32],[6.94,4.35],[4.95,4.35]] },
+    { "name": "Living room",     "poly": [[6.94,0.22],[14.00,0.22],[14.00,4.21],[9.49,4.21],[9.49,7.44],[6.94,7.44]] },
+    { "name": "Kitchen",         "poly": [[9.49,4.21],[14.00,4.21],[14.00,7.44],[9.49,7.44]] },
+    { "name": "Corridor",        "poly": [[2.75,4.35],[6.94,4.35],[6.94,5.61],[2.75,5.61]] },
+    { "name": "Master washroom", "poly": [[0.00,5.61],[2.75,5.61],[2.75,7.44],[0.00,7.44]] },
+    { "name": "Storage room",    "poly": [[2.78,5.61],[3.71,5.61],[3.71,7.44],[2.78,7.44]] },
+    { "name": "Washroom 2",      "poly": [[3.71,5.61],[5.29,5.61],[5.29,7.44],[3.71,7.44]] },
+    { "name": "Washroom 1",      "poly": [[5.29,5.61],[6.94,5.61],[6.94,7.44],[5.29,7.44]] }
+  ],
+
+  "_nodes_comment": "Every radio you can hear is a sensing endpoint. 'pos' is [x, y, height_m]. Fill in 'room' and adjust 'pos' for each device - accuracy here directly sets map accuracy. Run './wifimap.py devices' to list what is actually on air, then edit this.",
+  "nodes": [
+    { "id": "router1", "mac": "02:00:00:00:00:01", "label": "Router 1 (TP-Link BE230)", "room": "Living room", "pos": [13.85, 2.58, 1.20], "fixed": true },
+    { "id": "router2", "mac": "02:00:00:00:00:02", "label": "Router 2 (D-Link)",        "room": "Bedroom 1",   "pos": [3.74, 0.66, 1.20], "fixed": true },
+
+    { "id": "cam1",    "mac": "02:00:00:00:00:03", "label": "Ezviz camera 1", "room": "?", "pos": [7.50, 1.00, 2.20], "fixed": true },
+    { "id": "cam2",    "mac": "02:00:00:00:00:04", "label": "Ezviz camera 2", "room": "?", "pos": [11.50, 6.00, 2.20], "fixed": true },
+    { "id": "cam3",    "mac": "02:00:00:00:00:05", "label": "Ezviz camera 3", "room": "?", "pos": [1.40, 2.50, 2.20], "fixed": true },
+    { "id": "printer", "mac": "02:00:00:00:00:06", "label": "HP printer",     "room": "?", "pos": [5.50, 2.00, 0.80], "fixed": true },
+    { "id": "mtk",     "mac": "02:00:00:00:00:07", "label": "MediaTek device","room": "?", "pos": [8.50, 3.00, 1.00], "fixed": true },
+    { "id": "arcadyan","mac": "02:00:00:00:00:08", "label": "Arcadyan device","room": "?", "pos": [12.00, 1.00, 1.00], "fixed": true },
+    { "id": "bilian",  "mac": "02:00:00:00:00:09", "label": "IoT (Bilian)",   "room": "?", "pos": [10.50, 5.50, 1.00], "fixed": true },
+    { "id": "cloud",   "mac": "02:00:00:00:00:0a", "label": "Foxconn/Cloud",  "room": "?", "pos": [9.00, 1.50, 0.80], "fixed": true }
+  ],
+
+  "_receiver_comment": "Where the sensing laptop sits. This is one end of EVERY link in monitor mode, so getting it right matters more than any other position. Put it somewhere central if you can.",
+  "receiver": { "label": "Laptop (MT7921)", "pos": [10.50, 2.00, 0.80] },
+
+  "_grid_comment": "Reconstruction grid. 0.25 m cells over the apartment. Finer than the physics justifies (~2 m blur) but keeps the render smooth.",
+  "grid": { "cell": 0.25 },
+
+  "_fresnel_comment": "Half-width in metres of the sensitive corridor around each link line. Motion inside this tube perturbs the link. ~0.6 m is a reasonable first Fresnel zone at 5 GHz over household distances.",
+  "fresnel_halfwidth": 0.6
+}

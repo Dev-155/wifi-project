@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>wifimap — live motion</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #0a0d12; color: #c9d4e3;
+    font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    overflow: hidden;
+  }
+  #wrap { position: fixed; inset: 0; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .panel {
+    position: fixed; background: rgba(14,19,27,.86); border: 1px solid #1e2937;
+    border-radius: 10px; padding: 12px 14px; backdrop-filter: blur(8px);
+  }
+  #hud { top: 16px; left: 16px; min-width: 210px; }
+  #hud h1 { margin: 0 0 8px; font-size: 14px; font-weight: 600; letter-spacing: .01em; color: #e6edf6; }
+  #room { font-size: 20px; font-weight: 650; color: #4ade80; margin: 2px 0 6px; }
+  #room.idle { color: #4b5a6d; }
+  .row { display: flex; justify-content: space-between; gap: 18px; font-variant-numeric: tabular-nums; }
+  .row span:first-child { color: #7d8b9e; }
+  #links { bottom: 16px; left: 16px; max-height: 42vh; overflow-y: auto; min-width: 210px; }
+  #links h2 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase;
+              letter-spacing: .09em; color: #7d8b9e; font-weight: 600; }
+  .link { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 12px; }
+  .link .nm { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #9fb0c4; }
+  .bar { width: 62px; height: 5px; background: #1a2431; border-radius: 3px; overflow: hidden; flex: none; }
+  .bar i { display: block; height: 100%; background: linear-gradient(90deg,#2563eb,#4ade80); }
+  #note { bottom: 16px; right: 16px; max-width: 310px; font-size: 12px; color: #7d8b9e; }
+  #note b { color: #a8b6c8; font-weight: 600; }
+  @media (max-width: 760px) {
+    #links { display: none; }
+    #note { left: 16px; right: 16px; max-width: none; }
+  }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c"></canvas></div>
+
+<div class="panel" id="hud">
+  <h1>Live motion map</h1>
+  <div id="room" class="idle">no motion</div>
+  <div id="rooms"></div>
+  <div class="row"><span>activity</span><span id="peak">0.0</span></div>
+  <div class="row"><span>links</span><span id="nlinks">0</span></div>
+  <div class="row"><span>source</span><span id="src">—</span></div>
+</div>
+
+<div class="panel" id="links"><h2>Per-link disturbance</h2><div id="linklist"></div></div>
+
+<div class="panel" id="note">
+  <b>Column height = motion intensity, not a person's height.</b>
+  Nothing here measures elevation — two antennas in a line physically cannot.
+  This is a 3D drawing of 2D data.
+</div>
+
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let plan = null, data = null, dpr = 1;
+
+// Isometric projection. Standard 2:1-ish dimetric: x and y fan out to the
+// sides, z is straight up the screen.
+const ISO_X = Math.cos(Math.PI / 6), ISO_Y = Math.sin(Math.PI / 6);
+let scale = 60, ox = 0, oy = 0;
+
+function proj(x, y, z) {
+  return [ox + (x - y) * ISO_X * scale,
+          oy + (x + y) * ISO_Y * scale - (z || 0) * scale];
+}
+
+function fit() {
+  dpr = window.devicePixelRatio || 1;
+  cv.width = innerWidth * dpr; cv.height = innerHeight * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (!plan) return;
+  const W = plan.extent.w, H = plan.extent.h, C = plan.ceiling;
+  // Screen extent of the projection: x spans (x-y) over [-H, +W], y spans
+  // (x+y)*ISO_Y over [0, (W+H)*ISO_Y] and is lifted by up to C for column tops.
+  const spanX = (W + H) * ISO_X;
+  const spanY = (W + H) * ISO_Y + C;
+  scale = Math.min(innerWidth * 0.88 / spanX, innerHeight * 0.82 / spanY);
+  // Centre the midpoint of each screen-space range in the viewport.
+  ox = innerWidth / 2 - ((W - H) / 2) * ISO_X * scale;
+  oy = innerHeight / 2 - ((W + H) * ISO_Y * scale - C * scale) / 2;
+}
+addEventListener('resize', fit);
+
+function polyPath(poly, z) {
+  ctx.beginPath();
+  poly.forEach((p, i) => {
+    const q = proj(p[0], p[1], z || 0);
+    i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]);
+  });
+  ctx.closePath();
+}
+
+function drawRooms() {
+  for (const r of plan.rooms) {
+    polyPath(r.poly, 0);
+    ctx.fillStyle = '#121a25';
+    ctx.fill();
+    ctx.strokeStyle = '#22303f';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    // Low wall stubs give the eye enough depth cue to read the plan as a room.
+    for (let i = 0; i < r.poly.length; i++) {
+      const a = r.poly[i], b = r.poly[(i + 1) % r.poly.length];
+      const a0 = proj(a[0], a[1], 0), b0 = proj(b[0], b[1], 0);
+      const a1 = proj(a[0], a[1], 0.34), b1 = proj(b[0], b[1], 0.34);
+      ctx.beginPath();
+      ctx.moveTo(a0[0], a0[1]); ctx.lineTo(b0[0], b0[1]);
+      ctx.lineTo(b1[0], b1[1]); ctx.lineTo(a1[0], a1[1]);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(30,44,60,.55)';
+      ctx.fill();
+      ctx.strokeStyle = '#243447';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    // Label at the polygon centroid.
+    let cx = 0, cy = 0;
+    r.poly.forEach(p => { cx += p[0]; cy += p[1]; });
+    const c = proj(cx / r.poly.length, cy / r.poly.length, 0);
+    ctx.fillStyle = '#4b5a6d';
+    ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(r.name, c[0], c[1]);
+  }
+}
+
+function drawLinks() {
+  const rx = plan.receiver.pos;
+  for (const n of plan.nodes) {
+    const s = (data && data.scores && data.scores[n.id]) || 0;
+    const hot = Math.min(1, s / 8);
+    const a = proj(n.pos[0], n.pos[1], n.pos[2]);
+    const b = proj(rx[0], rx[1], rx[2]);
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+    ctx.strokeStyle = hot > 0.02
+      ? `rgba(74,222,128,${0.14 + hot * 0.55})`
+      : 'rgba(60,80,104,.20)';
+    ctx.lineWidth = hot > 0.02 ? 1 + hot * 2.2 : 1;
+    ctx.stroke();
+  }
+}
+
+function drawNodes() {
+  const mark = (p, label, col, r) => {
+    const q = proj(p[0], p[1], p[2]);
+    const base = proj(p[0], p[1], 0);
+    ctx.beginPath();
+    ctx.moveTo(base[0], base[1]); ctx.lineTo(q[0], q[1]);
+    ctx.strokeStyle = 'rgba(90,110,135,.35)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, 7);
+    ctx.fillStyle = col; ctx.fill();
+    ctx.fillStyle = '#8b9bb0';
+    ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, q[0] + 7, q[1] + 3);
+  };
+  for (const n of plan.nodes) mark(n.pos, n.label, n.fixed ? '#3b82f6' : '#64748b', 3.5);
+  mark(plan.receiver.pos, plan.receiver.label, '#f59e0b', 4.5);
+}
+
+function drawMotion() {
+  if (!data || !data.cells || !data.cells.length) return;
+  const cell = plan.grid.cell;
+  const nx = Math.ceil(plan.extent.w / cell);
+  // Cells arrive normalised to the peak. The cut is deliberately high: the
+  // likelihood surface is broad, and drawing its tail would paint the whole
+  // flat. At 0.72 the visible blob is ~8 m2, which is honestly about the real
+  // uncertainty of this method.
+  const CUT = 0.72;
+  const items = [];
+  data.cells.forEach((v, k) => {
+    if (v < CUT) return;
+    const i = k % nx, j = Math.floor(k / nx);
+    items.push({ x: (i + 0.5) * cell, y: (j + 0.5) * cell, v: (v - CUT) / (1 - CUT) });
+  });
+  // Painter's algorithm: things further back (smaller x+y) drawn first.
+  items.sort((a, b) => (a.x + a.y) - (b.x + b.y));
+
+  for (const it of items) {
+    const rel = Math.max(0, Math.min(1, it.v));
+    // The likelihood surface is genuinely flat-topped, so most lit cells sit
+    // near the peak. Keeping columns short, gapped and translucent lets that
+    // plateau read as a cloud of uncertainty rather than a solid wall that
+    // hides the floor plan behind it.
+    const h = 0.10 + rel * (plan.ceiling * 0.42);
+    const s = cell * 0.34;
+    const x0 = it.x - s, x1 = it.x + s, y0 = it.y - s, y1 = it.y + s;
+    const hue = 210 - rel * 120;            // blue (weak) -> green (strong)
+    const top = `hsla(${hue},80%,${46 + rel * 20}%,${0.26 + rel * 0.42})`;
+    const sideL = `hsla(${hue},74%,${28 + rel * 12}%,${0.22 + rel * 0.36})`;
+    const sideR = `hsla(${hue},74%,${20 + rel * 10}%,${0.22 + rel * 0.36})`;
+
+    const p = (x, y, z) => proj(x, y, z);
+    // Two visible side faces then the cap.
+    ctx.beginPath();
+    let q = p(x0, y1, 0); ctx.moveTo(q[0], q[1]);
+    q = p(x1, y1, 0); ctx.lineTo(q[0], q[1]);
+    q = p(x1, y1, h); ctx.lineTo(q[0], q[1]);
+    q = p(x0, y1, h); ctx.lineTo(q[0], q[1]);
+    ctx.closePath(); ctx.fillStyle = sideL; ctx.fill();
+
+    ctx.beginPath();
+    q = p(x1, y0, 0); ctx.moveTo(q[0], q[1]);
+    q = p(x1, y1, 0); ctx.lineTo(q[0], q[1]);
+    q = p(x1, y1, h); ctx.lineTo(q[0], q[1]);
+    q = p(x1, y0, h); ctx.lineTo(q[0], q[1]);
+    ctx.closePath(); ctx.fillStyle = sideR; ctx.fill();
+
+    ctx.beginPath();
+    q = p(x0, y0, h); ctx.moveTo(q[0], q[1]);
+    q = p(x1, y0, h); ctx.lineTo(q[0], q[1]);
+    q = p(x1, y1, h); ctx.lineTo(q[0], q[1]);
+    q = p(x0, y1, h); ctx.lineTo(q[0], q[1]);
+    ctx.closePath(); ctx.fillStyle = top; ctx.fill();
+  }
+}
+
+function drawTruth() {
+  if (!data || !data.truth) return;
+  const [x, y] = data.truth;
+  const q = proj(x, y, 0);
+  ctx.beginPath(); ctx.arc(q[0], q[1], 7, 0, 7);
+  ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#f43f5e';
+  ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('actual', q[0], q[1] - 12);
+}
+
+function frame() {
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
+  if (plan) { drawRooms(); drawLinks(); drawMotion(); drawNodes(); drawTruth(); }
+  requestAnimationFrame(frame);
+}
+
+function updateHud() {
+  const act = data && data.activity || 0;
+  const el = document.getElementById('room');
+  const rooms = (data && data.rooms) || [];
+  if (data && data.moving && rooms.length) {
+    el.textContent = 'motion detected';
+    el.className = '';
+  } else {
+    el.textContent = 'no motion';
+    el.className = 'idle';
+  }
+  // A ranking, not an answer. Measured room accuracy is ~45%, so showing one
+  // room would dress a coin flip up as a fact.
+  document.getElementById('rooms').innerHTML = (data && data.moving)
+    ? rooms.map(r =>
+        `<div class="link"><span class="nm">${r.room}</span>
+         <span class="bar"><i style="width:${Math.round(r.share * 100)}%"></i></span></div>`
+      ).join('')
+    : '';
+  document.getElementById('peak').textContent = act.toFixed(1);
+  const sc = (data && data.scores) || {};
+  document.getElementById('nlinks').textContent = Object.keys(sc).length;
+
+  const list = document.getElementById('linklist');
+  const byId = {}; (plan ? plan.nodes : []).forEach(n => byId[n.id] = n.label);
+  const rows = Object.entries(sc).sort((a, b) => b[1] - a[1]);
+  list.innerHTML = rows.length ? rows.map(([k, v]) =>
+    `<div class="link"><span class="nm">${byId[k] || k}</span>
+     <span class="bar"><i style="width:${Math.min(100, v / 10 * 100)}%"></i></span></div>`
+  ).join('') : '<div class="link"><span class="nm">waiting for data…</span></div>';
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/data', { cache: 'no-store' });
+    data = await r.json();
+    updateHud();
+  } catch (e) { /* server stopped; keep last frame */ }
+  setTimeout(poll, 220);
+}
+
+(async function init() {
+  plan = await (await fetch('/plan')).json();
+  document.getElementById('src').textContent =
+    new URLSearchParams(location.search).get('src') || 'live';
+  fit(); frame(); poll();
+})();
+</script>
+</body>
+</html>
